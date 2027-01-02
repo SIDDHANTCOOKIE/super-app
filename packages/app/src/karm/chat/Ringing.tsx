@@ -1,15 +1,20 @@
-import { Box, Button, Paper, Typography } from "@mui/material";
-import { Video } from "lucide-react";
+import { Box, Button, IconButton, Paper, Tooltip, Typography } from "@mui/material";
+import { BellOff, Video } from "lucide-react";
 import { useEffect } from "react";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { create } from "zustand";
 
-import { useProfileName } from "../../lib/profileCache";
+import { profileNameSoon, useProfileName } from "../../lib/profileCache";
+import { useBell } from "../bell";
+import { follow, looking } from "../looking";
 import { useMeetStore } from "../meet/meetStore";
-import { dismissNotification, watchDeclinedCalls } from "../notifications";
+import { secretIn } from "../meet/room";
+import { dismissNotification, showSystemNotification, watchDeclinedCalls } from "../notifications";
 import { isPhoneApp } from "../platform";
 
 const RING_MS = 30_000;
+/** What was done about a call in one tab, for the others. */
+const HANDLED = "karm:call-handled";
 
 interface Call {
   /** The message that started it, and its system notification. */
@@ -18,14 +23,80 @@ interface Call {
   from: string;
   /** Of the project. */
   chat: string;
+  key: string;
+  /** It may go on, but without a sound. */
+  silent?: boolean;
 }
 /** The call this device rings for. */
 export const useRinging = create<{ call: Call | null }>(() => ({ call: null }));
+const current = (id: string) => useRinging.getState().call?.id === id;
+const tellTabs = (what: "stop" | "silence", id: string) => {
+  try {
+    localStorage.setItem(HANDLED, `${what} ${id}`);
+  } catch {
+    /* storage unavailable: other tabs ring on for a moment */
+  }
+};
+
+/** Nobody answered, or it was answered in another tab. */
+const end = () => {
+  const { call } = useRinging.getState();
+  if (!call) return;
+  useRinging.setState({ call: null });
+  dismissNotification(call.id);
+};
+/** Joined or declined here. */
 const stop = () => {
   const { call } = useRinging.getState();
-  if (call) dismissNotification(call.id);
-  useRinging.setState({ call: null });
+  if (!call) return;
+  end();
+  useBell.getState().read(call.id);
+  tellTabs("stop", call.id);
 };
+const silence = () => {
+  const { call } = useRinging.getState();
+  if (!call) return;
+  useRinging.setState({ call: { ...call, silent: true } });
+  // On a phone that one rings.
+  dismissNotification(call.id);
+};
+
+export function startRinging(call: Call): void {
+  let handled: string | null = null;
+  try {
+    handled = localStorage.getItem(HANDLED);
+  } catch {
+    /* storage unavailable */
+  }
+  // Another tab was faster.
+  if (handled === `stop ${call.id}`) return useBell.getState().read(call.id);
+  useRinging.setState({ call: { ...call, silent: handled === `silence ${call.id}` } });
+}
+
+/** Out of sight, the system says who calls. In sight, Karm does. */
+function followSight({ id, secret, from, chat, key }: Call): () => void {
+  let told = false;
+  const look = async () => {
+    if (looking()) {
+      if (told) dismissNotification(id);
+      told = false;
+      return;
+    }
+    if (told || useRinging.getState().call?.silent) return;
+    told = true;
+    const name = await profileNameSoon(from);
+    const still = () => told && current(id) && !useRinging.getState().call?.silent;
+    if (!still()) return;
+    await showSystemNotification({
+      ...{ id, title: `${name} is calling`, body: chat, path: `/meet#${secret}` },
+      ...{ chat: key, ring: true },
+    });
+    // Answered meanwhile: asking for permission can take a while.
+    if (!still()) dismissNotification(id);
+  };
+  void look();
+  return follow(() => void look());
+}
 
 /** Two short tones and a pause, over and over. */
 function sound(): () => void {
@@ -69,22 +140,65 @@ export function Ringing() {
   const inMeeting = useMeetStore((s) => s.stage !== "none");
   const name = useProfileName(call?.from ?? "");
   const navigate = useNavigate();
+  const { pathname, hash } = useLocation();
+  const id = call?.id;
+  const silent = !!call?.silent;
+  // Also where Karm can't make calls itself, and the meeting opens in a browser.
+  const there = !!call && pathname === "/meet" && secretIn(hash.slice(1)) === call.secret;
 
   useEffect(() => watchDeclinedCalls(stop), []);
   useEffect(() => {
-    if (!call) return;
-    const timer = setTimeout(stop, RING_MS);
-    // Out of sight on a phone, the notification rings.
-    const quiet = isPhoneApp() && document.visibilityState === "hidden" ? () => {} : sound();
+    const other = (e: StorageEvent) => {
+      const { call: now } = useRinging.getState();
+      if (e.key !== HANDLED || !now) return;
+      if (e.newValue === `stop ${now.id}`) {
+        end();
+        useBell.getState().read(now.id);
+      } else if (e.newValue === `silence ${now.id}`) silence();
+    };
+    window.addEventListener("storage", other);
+    return () => window.removeEventListener("storage", other);
+  }, []);
+  useEffect(() => {
+    const { call: now } = useRinging.getState();
+    if (!id || !now) return;
+    const timer = setTimeout(end, RING_MS);
+    const unfollow = followSight(now);
     return () => {
       clearTimeout(timer);
-      quiet();
+      unfollow();
     };
-  }, [call]);
+  }, [id]);
+  useEffect(() => {
+    if (!id || silent) return;
+    let quiet: (() => void) | null = null;
+    const look = () => {
+      // Out of sight on a phone, the notification rings.
+      const here = !isPhoneApp() || document.visibilityState === "visible";
+      if (here) quiet ??= sound();
+      else {
+        quiet?.();
+        quiet = null;
+      }
+    };
+    look();
+    const unfollow = follow(look);
+    return () => {
+      unfollow();
+      quiet?.();
+    };
+  }, [id, silent]);
+  // Shows which of the browser's tabs it is.
+  useEffect(() => {
+    if (!id) return;
+    const before = document.title;
+    document.title = `${name} is calling`;
+    return () => void (document.title = before);
+  }, [id, name]);
   // Joined, here or from the notification.
   useEffect(() => {
-    if (inMeeting) stop();
-  }, [inMeeting]);
+    if (inMeeting || there) stop();
+  }, [inMeeting, there]);
 
   if (!call) return null;
   return (
@@ -100,7 +214,7 @@ export function Ringing() {
     >
       <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, mb: 1.5 }}>
         <Video size={22} />
-        <Box sx={{ minWidth: 0 }}>
+        <Box sx={{ flex: 1, minWidth: 0 }}>
           <Typography noWrap sx={{ fontWeight: 600 }}>
             {name} is calling
           </Typography>
@@ -108,6 +222,20 @@ export function Ringing() {
             {call.chat}
           </Typography>
         </Box>
+        {!silent && (
+          <Tooltip title="Silence">
+            <IconButton
+              size="small"
+              aria-label="Silence"
+              onClick={() => {
+                tellTabs("silence", call.id);
+                silence();
+              }}
+            >
+              <BellOff size={18} />
+            </IconButton>
+          </Tooltip>
+        )}
       </Box>
       <Box sx={{ display: "flex", gap: 1 }}>
         <Button fullWidth variant="outlined" color="inherit" onClick={stop}>

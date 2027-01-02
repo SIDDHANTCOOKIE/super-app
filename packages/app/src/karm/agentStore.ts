@@ -34,6 +34,7 @@ import { uuid } from "../lib/uuid";
 import { useSettingsStore } from "../stores/settingsStore";
 
 import { useOrgAsks, type BotAsk } from "./askStore";
+import { useBell } from "./bell";
 import { hasNetwork, onScreen, watchComebacks } from "./comeback";
 import {
   activeConversationTab,
@@ -751,7 +752,10 @@ export const useAgentStore = create<AgentState>((set, get) => {
             onThoughtChunk: (text) => stream("thought", text),
             onAccepted: arrived,
             onNotification: receiveNotification,
-            onNotificationCleared: dismissNotification,
+            onNotificationCleared: (id) => {
+              dismissNotification(id);
+              useBell.getState().read(id);
+            },
             onUserChunk(sent, from, messageId) {
               const text = withoutIntro(sent);
               if (isBookkeeping(text)) return;

@@ -5,6 +5,7 @@ import { useNavigate } from "react-router-dom";
 
 import { profileNameSoon, useProfileName } from "../../lib/profileCache";
 import { useAgentStore } from "../agentStore";
+import { useBell } from "../bell";
 import { looking } from "../looking";
 import { useMeetStore } from "../meet/meetStore";
 import { calledSecret } from "../meet/room";
@@ -16,7 +17,7 @@ import {
 
 import { useAlerts } from "./alerts";
 import { followAccount, onNews, useChatStore, type News as ChatNewsItem } from "./chatStore";
-import { Ringing, useRinging } from "./Ringing";
+import { Ringing, startRinging, useRinging } from "./Ringing";
 import { roomPath } from "./rooms";
 
 /** An older one was a call you missed. */
@@ -37,20 +38,15 @@ const pathOf = (chat: { key: string; path: string }) =>
   roomPath(chat, useAgentStore.getState().projects ?? []);
 
 /** Outside Karm, where the person is looking instead. */
-async function tellSystem({ chat, message }: ChatNewsItem, secret: string | null, rings: boolean) {
+async function tellSystem({ chat, message }: ChatNewsItem, secret: string | null) {
   const name = await profileNameSoon(message.from);
   await showSystemNotification({
     // One for each chat, so that a busy one doesn't fill the screen.
-    id: rings ? message.id : chat.key,
-    title: rings ? `${name} is calling` : chat.name,
-    body: rings
-      ? chat.name
-      : secret
-        ? `${name} started a call`
-        : `${name}: ${message.text.slice(0, 200)}`,
+    id: chat.key,
+    title: chat.name,
+    body: secret ? `${name} started a call` : `${name}: ${message.text.slice(0, 200)}`,
     path: secret ? `/meet#${secret}` : pathOf(chat),
     chat: chat.key,
-    ring: rings,
   });
 }
 
@@ -74,28 +70,62 @@ function useWatchWhileClosed(): void {
   }, [me, chats, addresses, messages, calls, muted]);
 }
 
+const inBell = (chat: ChatNewsItem["chat"], message: ChatNewsItem["message"]) => {
+  const secret = calledSecret(message.text);
+  useBell.getState().add({
+    // A call has its own, and a chat only its newest message.
+    id: secret ? message.id : chat.key,
+    at: message.at,
+    chat: {
+      ...{ key: chat.key, name: chat.name, from: message.from },
+      ...{ text: secret ? "" : message.text.slice(0, 200), path: pathOf(chat) },
+    },
+    ...(secret ? { secret } : {}),
+  });
+};
+const wanted = (key: string, isCall: boolean) => {
+  const { messages, calls, muted } = useAlerts.getState();
+  return readNotificationsEnabled() && !muted.includes(key) && (isCall ? calls : messages);
+};
+
+/** The bell follows the chats: what was read there isn't new, and what came while Karm was closed is. */
+function useBellFollowsChats(): void {
+  const me = useChatStore((s) => s.me);
+  const chats = useChatStore((s) => s.chats);
+  useEffect(() => () => useBell.getState().forgetChats(), [me]);
+  useEffect(() => {
+    for (const chat of chats) {
+      const { key, unread, last } = chat;
+      const { items, readChat } = useBell.getState();
+      if (!unread) readChat(key);
+      else if (last && last.from !== me && !items.some((i) => i.chat?.key === key))
+        if (wanted(key, !!calledSecret(last.text))) inBell(chat, last);
+    }
+  }, [me, chats]);
+}
+
 /** Keeps the projects' chats running wherever you are in Karm, and tells about what arrives. */
 export function ChatNews() {
   const { enqueueSnackbar, closeSnackbar } = useSnackbar();
   const navigate = useNavigate();
   useEffect(() => followAccount(), []);
   useWatchWhileClosed();
+  useBellFollowsChats();
   useEffect(
     () =>
       onNews((news) => {
         const { chat, message } = news;
-        const { messages, calls, muted } = useAlerts.getState();
-        if (!readNotificationsEnabled() || muted.includes(chat.key)) return;
         const secret = calledSecret(message.text);
-        if (secret ? !calls : !messages) return;
+        if (!wanted(chat.key, !!secret)) return;
+        inBell(chat, message);
         const free = useMeetStore.getState().stage === "none" && !useRinging.getState().call;
         const rings = !!secret && free && Date.now() - message.at < RINGS_FOR_S * 1000;
-        if (!looking()) void tellSystem(news, secret, rings);
         if (rings) {
           const { id, from } = message;
-          useRinging.setState({ call: { id, secret, from, chat: chat.name } });
+          startRinging({ id, secret, from, chat: chat.name, key: chat.key });
           return;
         }
+        if (!looking()) void tellSystem(news, secret);
         const path = pathOf(chat);
         if (window.location.pathname + window.location.search === path) return;
         const text = secret

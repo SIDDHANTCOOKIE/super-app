@@ -3,7 +3,8 @@ import { useSyncExternalStore } from "react";
 /** Someone is at this device and has Karm in front of them. */
 export const looking = () => document.visibilityState === "visible" && document.hasFocus();
 
-const follow = (changed: () => void) => {
+/** Calls it whenever that may have changed. */
+export const follow = (changed: () => void) => {
   document.addEventListener("visibilitychange", changed);
   window.addEventListener("focus", changed);
   window.addEventListener("blur", changed);

@@ -5,6 +5,7 @@ import { NavLink, useLocation } from "react-router-dom";
 
 import { AccountMenu } from "../components/AccountMenu";
 import { Wordmark } from "../components/Wordmark";
+import { NotificationBell } from "../karm/NotificationBell";
 import { AlwaysListening } from "../karm/voice/AlwaysListening";
 import { useAuthStore, useSettingsStore } from "../stores";
 import { MONO_FONT } from "../theme";
@@ -163,6 +164,7 @@ export function Header({ onLoginClick, onOpenCommandPalette, isMobile }: HeaderP
         )}
 
         <AlwaysListening />
+        <NotificationBell />
 
         {/* Theme toggle */}
         <IconButton

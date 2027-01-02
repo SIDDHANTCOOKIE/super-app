@@ -17,6 +17,7 @@ import { listen } from "@tauri-apps/api/event";
 
 import type { KarmNotification } from "../ai/acp/acpClient";
 
+import { useBell } from "./bell";
 import { savedHomeNode } from "./homeNodeLink";
 import { isDesktopApp, isPhoneApp } from "./platform";
 
@@ -518,6 +519,7 @@ export async function showSystemNotification(notification: SystemNotification): 
           ...(notification.sessionId ? { sessionId: notification.sessionId } : {}),
           ...(notification.agent ? { agent: notification.agent } : {}),
           ...(notification.path ? { path: notification.path } : {}),
+          ...(notification.ring ? { ring: true } : {}),
         });
     } catch {
       /* the in-app toast still showed */
@@ -568,6 +570,7 @@ export async function deliverNotification(
   )
     return;
 
+  useBell.getState().add({ id: notification.id, at: notification.at, agent: notification });
   const visible = typeof document === "undefined" || document.visibilityState !== "hidden";
   if (visible) emitToast(notification);
   const systemAllowed = opts.allowSystem !== false;
