@@ -2,7 +2,7 @@
 //! what and when; this uses the notification plugin to show, dismiss and
 //! handle clicks on it.
 
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager, UserAttentionType};
 use tauri_plugin_notification::{NotificationExt, PermissionState};
 
 fn state_name(state: PermissionState) -> &'static str {
@@ -38,6 +38,12 @@ pub fn setup(app: &AppHandle) {
       "agent": agent,
       "path": path,
     });
+    // It may be behind another window, or minimized.
+    if let Some(window) = handle.get_webview_window("main") {
+      let _ = window.unminimize();
+      let _ = window.show();
+      let _ = window.set_focus();
+    }
     let _ = handle.emit("karm:notification-clicked", payload);
   });
 }
@@ -71,7 +77,14 @@ pub fn notify_user(
   session_id: Option<String>,
   agent: Option<String>,
   path: Option<String>,
+  ring: Option<bool>,
 ) -> Result<(), String> {
+  // A call: the taskbar or dock shows where the sound comes from, until you look.
+  if ring == Some(true) {
+    if let Some(window) = app.get_webview_window("main") {
+      let _ = window.request_user_attention(Some(UserAttentionType::Critical));
+    }
+  }
   let mut builder = app.notification().builder().title(title);
   if let Some(body) = body.filter(|text| !text.is_empty()) {
     builder = builder.body(body);

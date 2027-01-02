@@ -568,6 +568,13 @@ and without the list of who's on the board every card signed by a computer looks
 - **News from chats** (`chat/ChatNews.tsx`): through the same system notifications as the agent's `notify_user` tool
   (`karm/notifications.ts`), not through that tool: it's for agents, and needs a paired computer that is on.
   - A call rings in Karm for 30 seconds, with Join and Decline (`Ringing.tsx`), and as a notification when nobody is looking.
+    Whoever looks away while it rings gets the notification then. On a phone either Karm or the notification makes the sound,
+    never both. Silence stops the sound and keeps Join. Opening the call's page ends it too, as Linux's web view never gets
+    further than that page. Joining, declining or silencing counts for every tab of the browser, but not for other devices.
+  - The **bell** in the header (`bell.ts`, `NotificationBell.tsx`) lists calls, messages and agents' updates after their toast
+    is gone. Only in memory, like the messages.
+  - `AlertsBar.tsx` asks for system notifications before the first one is needed. On the desktop the plugin always says they're
+    allowed, so Karm can't tell there when the system hides them.
   - Settings turn off messages and calls separately; the bell in a chat mutes it. Kept per device (`alerts.ts`).
   - **Android while Karm is closed**: `KarmChatWorker` asks the relays about every 15 minutes, Android's minimum, as Formstr's
     mail, polls and calendar do. It has the chats' addresses, not their keys, so it says how many messages, not what they say.

@@ -8,6 +8,7 @@ import { CommandPalette, useCommandPaletteHotkey } from "../components/CommandPa
 import { MigrationDialog } from "../components/MigrationDialog";
 import { ShortcutsDialog } from "../components/ShortcutsDialog";
 import { useAgentStore } from "../karm/agentStore";
+import { AlertsBar } from "../karm/AlertsBar";
 import { CallBar } from "../karm/meet/CallBar";
 import { UpdateBar } from "../karm/UpdateBar";
 import { accentVars } from "../lib/moduleAccent";
@@ -129,6 +130,7 @@ export function AppShell() {
         }}
       >
         <UpdateBar />
+        <AlertsBar />
         <CallBar />
         <Header
           onLoginClick={() => openAuthModal("login")}
